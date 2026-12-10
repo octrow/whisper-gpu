@@ -57,6 +57,14 @@ def test_parse_srt_multiline_block_joined_with_space() -> None:
     assert _parse_srt("1\n00:00 --> 00:01\na\nb") == ["a b"]
 
 
+def test_parse_srt_keeps_numeric_only_caption() -> None:
+    assert _parse_srt("2\n00:00:01,000 --> 00:00:02,000\n2024") == ["2024"]
+
+
+def test_parse_srt_keeps_numeric_line_among_text() -> None:
+    assert _parse_srt("1\n00:00 --> 00:01\nthe answer is\n42") == ["the answer is 42"]
+
+
 def test_join_dedup_collapses_whitespace_and_drops_blanks() -> None:
     assert _join_dedup(["  a\tb ", "", "a b", "c"]) == "a b\nc"
 
