@@ -53,7 +53,11 @@ def _parse_srt(content: str) -> list[str]:
         # Only a numeric first line is the index; drop it and the timestamp line.
         if block_lines and block_lines[0].strip().isdigit():
             block_lines = block_lines[1:]
-        text_lines = [ln for ln in block_lines if "-->" not in ln]
+        text_lines = list(block_lines)
+        for i, ln in enumerate(text_lines):
+            if "-->" in ln:
+                del text_lines[i]
+                break
         if text_lines:
             out.append(" ".join(ln.strip() for ln in text_lines))
     return out
