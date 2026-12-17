@@ -126,3 +126,7 @@ def test_parse_srt_with_bom_keeps_first_cue_clean(tmp_path: Path) -> None:
     p = tmp_path / "1.en.srt"
     p.write_text("\ufeff1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
     assert parse_subtitle(p) == "hello"
+
+
+def test_parse_srt_keeps_arrow_in_caption_text() -> None:
+    assert _parse_srt("1\n00:00:01,000 --> 00:00:02,000\nA --> B") == ["A --> B"]
