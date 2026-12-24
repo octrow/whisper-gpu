@@ -6,10 +6,13 @@ No GPU, no CUDA libs, no model download.
 from __future__ import annotations
 
 import sys
+import threading
 import types
 from pathlib import Path
 
+import httpx
 import pytest
+from huggingface_hub import close_session
 
 from whisper_gpu import transcribe as T
 
@@ -253,3 +256,56 @@ def test_legacy_private_aliases_still_resolve() -> None:
     assert T._is_gpu_error is T.is_gpu_error
     assert T._is_cache_miss is T.is_cache_miss
     assert T._WHISPER_MIN_FREE_MIB == 3500
+
+
+@pytest.fixture
+def silent_hub(monkeypatch):
+    """A local server that accepts and never answers, plus a fake WhisperModel that
+    calls it the way huggingface_hub's metadata requests do (``timeout=None``)."""
+    import socket
+
+    from huggingface_hub import constants, get_session
+
+    server = socket.create_server(("127.0.0.1", 0))
+    # if nothing times the request out, closing the server ends it: RED, not a hang
+    closer = threading.Timer(5, server.close)
+    closer.start()
+    url = f"http://127.0.0.1:{server.getsockname()[1]}/"
+    attempts: list[tuple[str, bool]] = []
+
+    def factory(model, device, compute_type, local_files_only):
+        attempts.append((device, local_files_only))
+        if local_files_only:
+            raise OSError("local_files_only=True and config.json was not found")
+        get_session().get(url, timeout=None)
+
+    mod = types.ModuleType("faster_whisper")
+    mod.WhisperModel = factory  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "faster_whisper", mod)
+    monkeypatch.setattr(T, "preload_cuda_libs", lambda: None)
+    monkeypatch.setattr(constants, "HF_HUB_DOWNLOAD_TIMEOUT", 0.5)
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
+                "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    close_session()
+    yield attempts
+    closer.cancel()
+    server.close()
+    close_session()
+
+
+def test_silent_hub_times_out_once_and_is_not_a_gpu_error(silent_hub) -> None:
+    with pytest.raises(httpx.ReadTimeout) as err:
+        T.transcribe_with_fallback(Path("a.m4a"))
+    assert not T.is_gpu_error(err.value)
+    assert silent_hub == [("cuda", True), ("cuda", False)]  # no second wait on CPU
+    assert "Hugging Face Hub" in err.value.__notes__[0]
+
+
+def test_download_timeout_hook_is_removed_afterwards(silent_hub) -> None:
+    from huggingface_hub import get_session
+
+    before = list(get_session().event_hooks["request"])
+    with pytest.raises(httpx.ReadTimeout):
+        T.get_whisper("cpu")
+    assert get_session().event_hooks["request"] == before

@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A Hugging Face Hub that accepted the connection and never answered blocked the model download forever; it now times out (`HF_HUB_DOWNLOAD_TIMEOUT`). Needs `huggingface_hub` 1.0 or newer; on 0.x nothing changes.
+
 ## [0.1.4] - 2026-11-05
 
 ### Added

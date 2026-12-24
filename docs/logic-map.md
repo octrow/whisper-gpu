@@ -106,9 +106,10 @@ Branches:
 - device already in cache → returned as is, model and compute type args are ignored;
 - `cuda` → `preload_cuda_libs` first (ctypes load of pip cuBLAS, then cuDNN, `RTLD_GLOBAL`; no-op without the `nvidia` package);
 - compute type: given value on `cuda`, `int8` on any other device;
-- load with `local_files_only=True`; on a cache miss (see split table) load again with `local_files_only=False` (download).
+- load with `local_files_only=True` (no network); on a cache miss (see split table) load again with `local_files_only=False` (download);
+- during the download, Hub requests with no timeout get `HF_HUB_DOWNLOAD_TIMEOUT` (10 s of silence, not total time); model files served by `hf_xet` use its own (300 s of silence, then retries).
 No GPU: `cpu` path needs no preload.
-Fails: any non-cache-miss exception is raised; a failed download raises (the first error is only its `__context__`). `faster_whisper` missing → `ImportError` before the load.
+Fails: any non-cache-miss exception is raised; a failed or stalled download raises with a note naming the model (the first error is only its `__context__`); Hub errors carry no GPU marker, so there is no CPU retry and no second wait. `faster_whisper` missing → `ImportError` before the load.
 Module: `transcribe`
 
 ### 5. Transcribe

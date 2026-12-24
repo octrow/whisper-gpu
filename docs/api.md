@@ -11,6 +11,10 @@ Each piece fixes a failure seen in practice.
   GPU model load hangs with no error.
 * **`local_files_only=True` first.** The Hugging Face Hub check on every load can stall for minutes on a
   slow network. The model is fetched from the Hub only after a local load fails with a cache miss.
+* **Download timeout** (`huggingface_hub` 1.0 or newer). `huggingface_hub` lists a repo's files with no timeout, so a Hub that accepts
+  the connection and never answers would block forever. During the download such requests get
+  `HF_HUB_DOWNLOAD_TIMEOUT` (default 10 s of silence). It does not limit the total time. Files served by
+  `hf_xet` keep its own read timeout (`HF_XET_CLIENT_READ_TIMEOUT`, 300 s), then retries.
 * **Cache miss or CUDA error.** `"Library cudnn_ops_infer.so.9 is not found"` contains `"not found"`.
   Treat it as a cache miss and you start a 3 GB re-download that fails anyway. `is_cache_miss()` rules
   out CUDA, cuDNN and cuBLAS before it looks for cache-miss markers.

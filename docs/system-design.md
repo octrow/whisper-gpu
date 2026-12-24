@@ -77,7 +77,7 @@ flowchart LR
 
 No DB. State is the in-process model dict plus the HF disk cache. Cache pattern: lazy load, cache-aside by (device, model, compute type),
 no TTL, no eviction except `free_gpu_model`. Cache key includes model and compute type (logic-map #1, fixed 2026-11-05); a second model keeps a second copy in memory. If the process dies the dict is lost; next call reloads
-from disk (seconds). If the HF cache is missing, the first call downloads 2.9 GB over the network with no timeout.
+from disk (seconds). If the HF cache is missing, the first call downloads 2.9 GB over the network; a silent server times out, the total time is not limited.
 
 ## 6. Scale and failure
 
@@ -88,7 +88,7 @@ from disk (seconds). If the HF cache is missing, the first call downloads 2.9 GB
   file pays one failed CUDA load plus the CPU run. This is the first thing that scales badly: a batch of 1000 files with a
   stuck GPU does 1000 failed loads; restarting the process is the fix.
 - Cache dies (process restart): model reload from disk. Harmless.
-- Hub slow or down: download blocks without a timeout; consumer hangs. Offline with cache present is fine (`local_files_only=True` first).
+- Hub silent or down: the download raises (not a GPU error, so no CPU retry); a trickling server is waited for. Offline with cache present is fine (`local_files_only=True` first).
 - `nvidia-smi` hangs: capped at 10 s, fail-open.
 - Machine goes away: nothing to restore; the audio source and consumer DB hold the state.
 - Retries/backoff/circuit breaker: none inside the library; the consumer must skip-list bad audio (README does this). Backups n/a.
@@ -115,7 +115,7 @@ GPU utilisation over 70% for the day, or a batch taking longer than its window. 
 ## Risks
 
 - MEDIUM, accepted by design (#8): `transcribe_with_fallback` has no GPU-dead latch; a stuck GPU costs a failed load per file (hours over 1000 files) until the process restarts or the consumer stops asking for `cuda`.
-- MEDIUM: `transcribe.py:140-151` model download has no timeout or size guard; a Hub stall blocks the caller forever.
+- LOW: model download has an idle timeout, not a total one: a trickling Hub holds the caller. `hf_xet` file transfers (the large-v3 `model.bin`) keep their native timeouts: 300 s of silence, then retries (`HF_XET_CLIENT_READ_TIMEOUT` changes it). No size guard, by choice.
 - LOW: `transcribe.py:26` module-level dict without a lock; not safe if a consumer adds threads.
 - LOW: `transcribe.py` CUDA VRAM held during CPU retry (#7); on 8 GB this can make the next file OOM too.
 - LOW: no timing or throughput logging; every throughput number here is assumed.

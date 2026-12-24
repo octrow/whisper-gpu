@@ -17,6 +17,7 @@ this module imports cleanly on a machine with no GPU deps installed.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from pathlib import Path
 
@@ -122,6 +123,39 @@ def free_gpu_model() -> None:
     gc.collect()
 
 
+@contextlib.contextmanager
+def _hub_request_timeout():
+    """Give Hub requests that have no timeout one, for the duration of a download.
+
+    huggingface_hub lists a repo's files with ``timeout=None``, so a Hub that accepts
+    the connection and never answers blocks forever. This fills in only the missing
+    values, with ``HF_HUB_DOWNLOAD_TIMEOUT`` (10 s by default). It limits silence, not
+    total time, so a slow download that still moves is not cut.
+    """
+    # ponytail: a request hook on the shared httpx client. It does not reach hf_xet
+    # (native file transfer, own timeouts) and is lost if the hub recreates the client.
+    from huggingface_hub import constants, get_session
+
+    def fill(request):
+        limit = constants.HF_HUB_DOWNLOAD_TIMEOUT
+        current = request.extensions.get("timeout", {})
+        request.extensions["timeout"] = {
+            k: limit if current.get(k) is None else current[k]
+            for k in ("connect", "read", "write", "pool")
+        }
+
+    # huggingface_hub < 1.0 uses requests, which has no event hooks: leave it alone.
+    hooks = getattr(get_session(), "event_hooks", {}).get("request")
+    if hooks is None:
+        yield
+        return
+    hooks.append(fill)
+    try:
+        yield
+    finally:
+        hooks.remove(fill)
+
+
 def get_whisper(device: str, model: str = DEFAULT_MODEL,
                 compute_type: str = DEFAULT_COMPUTE_TYPE):
     """Lazily build (and cache) the whisper model for `device` ('cuda' or 'cpu')."""
@@ -150,10 +184,17 @@ def get_whisper(device: str, model: str = DEFAULT_MODEL,
                 raise
             log.info("Model not in local cache — downloading %s from HF Hub (one-time)…",
                      model)
-            _WHISPER_MODELS[key] = WhisperModel(
-                model, device=device, compute_type=compute,
-                local_files_only=False,
-            )
+            try:
+                with _hub_request_timeout():
+                    _WHISPER_MODELS[key] = WhisperModel(
+                        model, device=device, compute_type=compute,
+                        local_files_only=False,
+                    )
+            except Exception as download_exc:
+                download_exc.add_note(
+                    f"whisper_gpu: download or load of {model!r} from the "
+                    "Hugging Face Hub failed")
+                raise
         log.info("Whisper model ready (%s).", device)
     return _WHISPER_MODELS[key]
 
