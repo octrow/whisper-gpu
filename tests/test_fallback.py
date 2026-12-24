@@ -10,9 +10,9 @@ import threading
 import types
 from pathlib import Path
 
-import httpx
 import pytest
 from huggingface_hub import close_session
+from huggingface_hub.errors import HTTPError  # httpx in hub 1.x, httpx2 in 2.x
 
 from whisper_gpu import transcribe as T
 
@@ -295,8 +295,9 @@ def silent_hub(monkeypatch):
 
 
 def test_silent_hub_times_out_once_and_is_not_a_gpu_error(silent_hub) -> None:
-    with pytest.raises(httpx.ReadTimeout) as err:
+    with pytest.raises(HTTPError) as err:
         T.transcribe_with_fallback(Path("a.m4a"))
+    assert type(err.value).__name__ == "ReadTimeout"
     assert not T.is_gpu_error(err.value)
     assert silent_hub == [("cuda", True), ("cuda", False)]  # no second wait on CPU
     assert "Hugging Face Hub" in err.value.__notes__[0]
@@ -306,6 +307,6 @@ def test_download_timeout_hook_is_removed_afterwards(silent_hub) -> None:
     from huggingface_hub import get_session
 
     before = list(get_session().event_hooks["request"])
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(HTTPError):
         T.get_whisper("cpu")
     assert get_session().event_hooks["request"] == before
